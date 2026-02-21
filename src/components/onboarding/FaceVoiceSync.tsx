@@ -7,9 +7,10 @@ import { useMerchantData } from '@/hooks/useMerchantData';
 interface FaceVoiceSyncProps {
   onSuccess?: () => void;
   onFailure?: () => void;
+  mobileNumber?: string; // Allow passing mobile number directly
 }
 
-export const FaceVoiceSync: React.FC<FaceVoiceSyncProps> = ({ onSuccess, onFailure }) => {
+export const FaceVoiceSync: React.FC<FaceVoiceSyncProps> = ({ onSuccess, onFailure, mobileNumber: propMobileNumber }) => {
   const { merchantProfile } = useMerchantData();
   const [otpSent, setOtpSent] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -72,10 +73,12 @@ export const FaceVoiceSync: React.FC<FaceVoiceSyncProps> = ({ onSuccess, onFailu
         setStatus('idle');
         return;
       }
-      const rawTo = merchantProfile?.mobile_number;
+      // Use prop-passed mobile number if available, otherwise fall back to merchantProfile
+      const rawTo = propMobileNumber || merchantProfile?.mobile_number;
       const to = formatPhoneForWhatsApp(rawTo);
       if (!to) {
-        toast({ variant: 'destructive', title: 'No phone number', description: 'Merchant mobile number not available.' });
+        console.error('❌ No mobile number available:', { propMobileNumber, profileNumber: merchantProfile?.mobile_number });
+        toast({ variant: 'destructive', title: 'No phone number', description: 'Merchant mobile number not available. Please ensure mobile number is set.' });
         setStatus('idle');
         return;
       }
@@ -102,7 +105,10 @@ export const FaceVoiceSync: React.FC<FaceVoiceSyncProps> = ({ onSuccess, onFailu
       }
 
       if (!json.success) {
-        toast({ variant: 'destructive', title: 'Send failed', description: json.error || 'Failed to send OTP' });
+        const errorMsg = typeof json.error === 'string' 
+          ? json.error 
+          : (json.error?.message || 'Failed to send OTP');
+        toast({ variant: 'destructive', title: 'Send failed', description: errorMsg });
         setStatus('idle');
         return;
       }

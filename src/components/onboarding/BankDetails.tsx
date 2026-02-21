@@ -24,16 +24,20 @@ interface BankDetailsProps {
     onPrev: () => void;
     data?: OnboardingData;
     onDataChange?: (data: Partial<OnboardingData>) => void;
+    merchantProfile?: Record<string, unknown>;
 }
 
 export const BankDetails: React.FC<BankDetailsProps> = ({
     onNext,
     onPrev,
     data,
-    onDataChange
+    onDataChange,
+    merchantProfile: propMerchantProfile
 }) => {
     const { toast } = useToast();
-    const { saveBankDetails, merchantProfile } = useMerchantData();
+    const { saveBankDetails, merchantProfile: dbMerchantProfile } = useMerchantData();
+    // Use prop-passed merchant profile if available (for distributor onboarding), otherwise use DB fetch
+    const merchantProfile = propMerchantProfile || dbMerchantProfile;
     const {
         validateIfscCode,
         validateAccountNumber,
@@ -155,7 +159,8 @@ export const BankDetails: React.FC<BankDetailsProps> = ({
             }
 
             if (!merchantProfile?.id) {
-                throw new Error("Merchant profile not found");
+                console.error('❌ Merchant profile not found:', { propMerchantProfile, dbMerchantProfile });
+                throw new Error("Merchant profile not found. Please ensure merchant is properly created.");
             }
 
             const safePhone = user?.phone?.replace(/\D/g, "") || "unknown";
@@ -274,7 +279,8 @@ export const BankDetails: React.FC<BankDetailsProps> = ({
             return;
         }
 
-        if (!merchantProfile) {
+        if (!merchantProfile || !merchantProfile.id) {
+            console.error('❌ Merchant profile not available:', merchantProfile);
             toast({
                 variant: "destructive",
                 title: "Error",
@@ -286,13 +292,24 @@ export const BankDetails: React.FC<BankDetailsProps> = ({
         setIsSubmitting(true);
 
         try {
-            // Save bank details to database
-            await saveBankDetails({
-                account_number: formData.accountNumber,
-                ifsc_code: formData.ifscCode,
-                bank_name: formData.bankName,
-                account_holder_name: formData.accountHolderName,
-            });
+            // In distributor flow, we skip the saveBankDetails call and just update parent state
+            // The final submit handler will save everything to the database
+            let shouldCallSaveBankDetails = true;
+            
+            if (propMerchantProfile && propMerchantProfile.id) {
+                // Distributor mode - propMerchantProfile is being used, don't call saveBankDetails
+                shouldCallSaveBankDetails = false;
+            }
+
+            // Save bank details to database only in normal (non-distributor) flow
+            if (shouldCallSaveBankDetails) {
+                await saveBankDetails({
+                    account_number: formData.accountNumber,
+                    ifsc_code: formData.ifscCode,
+                    bank_name: formData.bankName,
+                    account_holder_name: formData.accountHolderName,
+                });
+            }
 
             // Ensure parent has all the latest data before proceeding
             if (onDataChange) {

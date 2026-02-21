@@ -36,6 +36,7 @@ export const useKYCValidation = () => {
 
                         try {
                             // perform reverse geocoding using OpenStreetMap Nominatim
+                            // Note: This may fail in browsers due to CORS; we fall back to coordinates
                             const resp = await fetch(
 `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}`
                             );
@@ -45,10 +46,11 @@ export const useKYCValidation = () => {
                                 if (json.address) {
                                     addressDetails = json.address;
                                 }
+                                console.log('✅ Reverse geocoding successful:', displayAddress);
                             }
                         } catch (e) {
-                            // ignore, we will fallback to coordinates only
-                            console.warn('Reverse geocoding failed', e);
+                            // CORS or network error from Nominatim is expected in some browser contexts
+                            // Just use coordinates as fallback silently
                         }
 
                         // fallback if reverse lookup didn't populate displayAddress

@@ -57,6 +57,7 @@ export const useFileUpload = () => {
         }));
 
         try {
+            console.log('📤 Uploading file to Supabase:', { bucket, path, fileName: file.name, fileSize: file.size });
             const { data, error } = await supabase.storage
                 .from(bucket)
                 .upload(path, file, {
@@ -64,7 +65,12 @@ export const useFileUpload = () => {
                     upsert: false
                 });
 
-            if (error) throw error;
+            if (error) {
+                console.error('❌ Supabase upload error:', error);
+                throw error;
+            }
+
+            console.log('✅ File uploaded successfully:', data);
 
             setUploads(prev => ({
                 ...prev,
@@ -79,7 +85,10 @@ export const useFileUpload = () => {
             return data;
         } catch (error) {
             // Type-safe error message extraction
-            const errorMessage = error instanceof Error ? error.message : 'Upload failed';
+            const err = error as any;
+            const errorMessage = err?.message || (error instanceof Error ? error.message : 'Upload failed');
+            
+            console.error('❌ Upload failed:', { error: err, message: errorMessage });
 
             setUploads(prev => ({
                 ...prev,

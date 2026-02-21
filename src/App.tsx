@@ -10,6 +10,7 @@ import NotFound from "./pages/NotFound";
 import Auth from "./pages/Auth";
 import RoleSelection from "./pages/RoleSelection";
 import EnhancedMerchantOnboarding from "./pages/EnhancedMerchantOnboarding";
+import DistributorMerchantOnboarding from "./pages/DistributorMerchantOnboarding";
 import AdminDashboard from "./pages/AdminDashboard";
 import DistributorDashboard from "./pages/DistributorDashboard";
 import MerchantDashboard from "./pages/MerchantDashboard";
@@ -38,6 +39,12 @@ const App = () => (
                                 <ProtectedRoute allowedRoles={['merchant']}>
                                     <EnhancedMerchantOnboarding />
                                 </ProtectedRoute>
+                            }
+                        />
+                        <Route
+                            path="/distributor/merchant-onboarding"
+                            element={
+                                <DistributorMerchantOnboarding />
                             }
                         />
                         <Route

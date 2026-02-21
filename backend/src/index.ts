@@ -1,7 +1,11 @@
 ﻿// backend/src/index.ts
 
 import dotenv from 'dotenv';
-dotenv.config();
+import path from 'path';
+
+// Load environment variables from .env.local
+dotenv.config({ path: path.join(process.cwd(), '.env.local') });
+
 import express, { Express, Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 
@@ -13,14 +17,13 @@ import webhookRoutes from './routes/webhook';
 import supabaseRoutes from './routes/supabase';  // ✅ Added
 import bankRoutes from './routes/bank';
 import whatsappRoutes from './routes/whatsapp';
+import distributorRoutes from './routes/distributor';
+import debugRoutes from './routes/debug';
 import { logger } from './utils/logger';
 import {
     AppError,
     isOperationalError
 } from './utils/errors';
-
-// Load environment variables
-dotenv.config();
 
 const app: Express = express();
 const PORT = process.env.PORT || 8080;
@@ -93,6 +96,8 @@ app.use('/api/webhooks', webhookRoutes);
 app.use('/api/supabase', supabaseRoutes);
 app.use('/api/bank', bankRoutes);// ✅ Added
 app.use('/api/whatsapp', whatsappRoutes);
+app.use('/api/distributor', distributorRoutes);
+app.use('/api/debug', debugRoutes);
 
 // 404 handler
 app.use((req: Request, res: Response) => {

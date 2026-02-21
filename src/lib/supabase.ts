@@ -3,9 +3,16 @@
 import { createClient } from '@supabase/supabase-js';
 import type { Database } from '@/integrations/supabase/types';
 
-// Your Supabase project credentials
-const supabaseUrl = 'https://grbbtgfvgwxtkgxtakug.supabase.co';
-const supabaseAnonKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdyYmJ0Z2Z2Z3d4dGtneHRha3VnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTcxNjEwNjcsImV4cCI6MjA3MjczNzA2N30.WfYhnPAFdBw-WZqZe95qSfk2OD9tUDw_iH9eyxgTjC4';
+// Your Supabase project credentials (from Vite env)
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+
+// Runtime checks to surface misconfiguration early during development
+if (import.meta.env.DEV) {
+    if (!supabaseUrl) console.error('Missing VITE_SUPABASE_URL in .env.local');
+    if (!supabaseAnonKey || supabaseAnonKey === 'REPLACE_WITH_PROJECT_ANON_KEY')
+        console.error('Missing or placeholder VITE_SUPABASE_ANON_KEY in .env.local — do NOT use the service role key');
+}
 
 // Create the Supabase client with TypeScript types
 export const supabase = createClient < Database > (supabaseUrl, supabaseAnonKey, {

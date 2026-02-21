@@ -98,7 +98,8 @@ export default function InvitationAccept() {
                         role: 'merchant'
                     });
 
-                await supabase
+                // Create initial merchant profile
+                const { data: profileData } = await supabase
                     .from('merchant_profiles')
                     .insert({
                         user_id: authData.user.id,
@@ -106,10 +107,11 @@ export default function InvitationAccept() {
                         mobile_number: invitation.merchant_mobile,
                         email: email,
                         distributor_id: invitation.distributor_id,
-                        invited_via: 'whatsapp',
+                        invited_via: 'email',
                         invitation_token: token,
                         onboarding_status: 'pending'
-                    });
+                    })
+                    .select();
 
                 await supabase
                     .from('merchant_invitations')
@@ -132,10 +134,20 @@ export default function InvitationAccept() {
 
                 toast({
                     title: "Welcome!",
-                    description: "Your account has been created. Please complete your onboarding."
+                    description: "Your account has been created. Let's complete your onboarding."
                 });
 
-                navigate('/merchant-onboarding');
+                // Navigate to distributor merchant onboarding with state
+                navigate('/distributor/merchant-onboarding', {
+                    state: {
+                        merchantUserId: authData.user.id,
+                        merchantEmail: email,
+                        merchantPassword: password,
+                        merchantName: invitation.merchant_name,
+                        distributorId: invitation.distributor_id,
+                        merchantProfileId: profileData?.[0]?.id
+                    }
+                });
             }
         } catch (err: unknown) {
             console.error('Error accepting invitation:', err);

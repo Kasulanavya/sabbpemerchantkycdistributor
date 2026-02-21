@@ -33,13 +33,15 @@ interface KYCVerificationProps {
         };
         [key: string]: unknown;
     }) => void;
+    merchantProfile?: Record<string, unknown>;
 }
 
 export const KYCVerification: React.FC<KYCVerificationProps> = ({
     onNext,
     onPrev,
     data,
-    onDataChange
+    onDataChange,
+    merchantProfile: propMerchantProfile
 }) => {
     const [isVideoActive, setIsVideoActive] = useState(false);
     const [isProcessing, setIsProcessing] = useState(false);
@@ -52,7 +54,9 @@ export const KYCVerification: React.FC<KYCVerificationProps> = ({
     const streamRef = useRef<MediaStream | null>(null);
 
     const { toast } = useToast();
-    const { merchantProfile } = useMerchantData();
+    const { merchantProfile: dbMerchantProfile } = useMerchantData();
+    // Use prop-passed merchant profile if available (for distributor onboarding flow), otherwise use DB fetch
+    const merchantProfile = propMerchantProfile || dbMerchantProfile;
     const { uploadFile } = useFileUpload();
     const {
         kycState,
@@ -63,22 +67,41 @@ export const KYCVerification: React.FC<KYCVerificationProps> = ({
 
     const startCamera = async () => {
         try {
+            console.log('🎥 Starting camera...');
             setIsVideoActive(true);
             const stream = await navigator.mediaDevices.getUserMedia({
                 video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
                 audio: false
             });
 
+            console.log('✅ Camera stream acquired:', stream.getTracks());
+
             if (videoRef.current) {
                 videoRef.current.srcObject = stream;
                 streamRef.current = stream;
+                console.log('✅ Video stream assigned to videoRef');
+                // Force play
+                videoRef.current.play().catch(e => console.error('Play error:', e));
+            } else {
+                console.error('❌ videoRef.current is null');
             }
         } catch (error) {
-            console.error('Error accessing camera:', error);
+            console.error('❌ Error accessing camera:', error);
+            const err = error as any;
+            let description = "Unable to access camera. Please check permissions.";
+            
+            if (err.name === 'NotAllowedError') {
+                description = 'Camera permission denied. Please enable camera in browser settings.';
+            } else if (err.name === 'NotFoundError') {
+                description = 'No camera device found. Please connect a camera.';
+            } else if (err.name === 'NotReadableError') {
+                description = 'Camera is already in use. Please close other apps using the camera.';
+            }
+            
             toast({
                 variant: "destructive",
                 title: "Camera Error",
-                description: "Unable to access camera. Please check permissions.",
+                description,
             });
             setIsVideoActive(false);
         }
@@ -95,6 +118,7 @@ export const KYCVerification: React.FC<KYCVerificationProps> = ({
     const capturePhoto = async () => {
         if (!videoRef.current || !canvasRef.current) return;
 
+        console.log('📸 Capturing photo from video...');
         setIsProcessing(true);
 
         try {
@@ -367,6 +391,7 @@ export const KYCVerification: React.FC<KYCVerificationProps> = ({
                     </CardHeader>
                     <CardContent>
                         <FaceVoiceSync
+                            mobileNumber={merchantProfile?.mobile_number as string | undefined}
                             onSuccess={() => {
                                 setFaceVoiceVerified(true);
                                 toast({ title: "Face & Voice Verified", description: "You can now proceed." });

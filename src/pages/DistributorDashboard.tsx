@@ -1,50 +1,34 @@
-// src/pages/DistributorDashboard.tsx
-import { useState, useEffect } from 'react';
-import { supabase } from '../lib/supabase';
+'use client';
+
+import { useState, useCallback, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Badge } from '@/components/ui/badge';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
-import { Send, Users, CheckCircle, XCircle, Clock, Search, LogOut, Plus, CreditCard, Smartphone, Wallet, LayoutDashboard } from 'lucide-react';
+import { supabase } from '@/lib/supabase';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
+import { Calendar, Users, CheckCircle, XCircle, MessageSquare, Settings, LogOut, Menu, X } from 'lucide-react';
 
-interface MerchantData {
-    id: string;
-    full_name: string;
-    mobile_number: string;
-    entity_type: string;
-    onboarding_status: string;
-    created_at: string;
-    rejection_reason?: string;
-    distributor_id?: string;
-    invitation_token?: string;
-}
+type PayoutConfig = {
+    settlement_frequency: string;
+    minimum_payout_amount: number;
+    notes: string;
+};
 
-interface StatsData {
-    total_merchants: number;
-    pending_count: number;
-    approved_count: number;
-    rejected_count: number;
-    verified_count: number;
-    company_name?: string;
-    distributor_id?: string;
-}
+type AadhaarConfig = {
+    verification_level: string;
+    notes: string;
+};
 
-interface TransactionData {
-    id: string;
-    merchant_id: string;
-    merchant_name: string;
-    amount: number;
-    status: string;
-    transaction_date: string;
-    payment_method: string;
-}
+type ProductConfigRow = {
+    product_type: string;
+    settlement_frequency: string;
+    minimum_payout_amount: number;
+    notes: string;
+};
 
 export default function DistributorDashboard() {
     const navigate = useNavigate();
@@ -54,9 +38,8 @@ export default function DistributorDashboard() {
     const [activeTab, setActiveTab] = useState('dashboard');
 
     // Data states
-    const [merchants, setMerchants] = useState<MerchantData[]>([]);
-    const [transactions, setTransactions] = useState<TransactionData[]>([]);
-    const [stats, setStats] = useState<StatsData | null>(null);
+    const [merchants, setMerchants] = useState<any[]>([]);
+    const [stats, setStats] = useState<any>(null);
     const [distributorId, setDistributorId] = useState<string | null>(null);
 
     // UI states
@@ -64,8 +47,9 @@ export default function DistributorDashboard() {
     const [searchTerm, setSearchTerm] = useState('');
     const [filterStatus, setFilterStatus] = useState('all');
     const [inviteDialogOpen, setInviteDialogOpen] = useState(false);
-    const [inviteData, setInviteData] = useState({ name: '', mobile: '' });
+    const [inviteData, setInviteData] = useState({ name: '', mobile: '', email: '' });
     const [sending, setSending] = useState(false);
+    const [sidebarOpen, setSidebarOpen] = useState(true);
 
     // Create Merchant form states
     const [createMerchantForm, setCreateMerchantForm] = useState({
@@ -75,445 +59,491 @@ export default function DistributorDashboard() {
         business_name: '',
         entity_type: 'sole_proprietor',
         pan_number: '',
-        gst_number: ''
+        gst_number: '',
     });
-    const [creatingMerchant, setCreatingMerchant] = useState(false);
 
-    // Payment Products form states
-    const [payoutForm, setPayoutForm] = useState({
-        active: false,
+    // Payout config state
+    const [payoutForm, setPayoutForm] = useState<PayoutConfig>({
         settlement_frequency: 'daily',
-        minimum_payout: '1000',
-        notes: ''
+        minimum_payout_amount: 0,
+        notes: '',
     });
+    const [savingPayout, setSavingPayout] = useState(false);
 
-    const [aadhaarForm, setAadhaarForm] = useState({
-        active: false,
-        verification_level: 'ekyc',
-        notes: ''
+    // Aadhaar config state
+    const [aadhaarForm, setAadhaarForm] = useState<AadhaarConfig>({
+        verification_level: 'basic',
+        notes: '',
     });
+    const [savingAadhaar, setSavingAadhaar] = useState(false);
 
-    useEffect(() => {
-        fetchDashboardData();
-    }, []);
+    // Utility function to extract error message
+    const getErrorMessage = (error: any): string => {
+        if (typeof error === 'string') return error;
+        if (error?.message) return error.message;
+        if (error?.details) return error.details;
+        return 'An unknown error occurred';
+    };
 
-    const fetchDashboardData = async () => {
+    // Fetch dashboard data
+    const fetchDashboardData = useCallback(async () => {
         try {
+            setLoading(true);
             const { data: { user } } = await supabase.auth.getUser();
-            if (!user) return;
+            if (!user) {
+                navigate('/auth');
+                return;
+            }
 
             setDistributorId(user.id);
 
-            // Fetch stats
-            const { data: statsData } = await supabase
-                .from('distributor_dashboard_stats')
-                .select('*')
-                .eq('distributor_id', user.id)
-                .single();
-
-            setStats(statsData);
-
-            // Fetch merchants created by this distributor
-            const { data: merchantsData } = await supabase
+            // Fetch merchant profiles
+            const { data: merchantsData, error: merchantsError } = await supabase
                 .from('merchant_profiles')
-                .select('id, full_name, mobile_number, entity_type, onboarding_status, created_at, rejection_reason, distributor_id')
-                .eq('distributor_id', user.id)
-                .order('created_at', { ascending: false });
+                .select('*')
+                .eq('distributor_id', user.id);
 
-            // Fetch pending merchant invitations created by this distributor
-            const { data: invitationsData } = await supabase
-                .from('merchant_invitations')
-                .select('id, merchant_name, merchant_mobile, status, created_at, invitation_token')
-                .eq('distributor_id', user.id)
-                .eq('status', 'pending')
-                .order('created_at', { ascending: false });
+            if (merchantsError) throw merchantsError;
+            setMerchants(merchantsData || []);
 
-            // Combine merchants and invitations into one list (invitations as pending merchants)
-            const combinedMerchants = [
-                ...(merchantsData || []),
-                ...(invitationsData || []).map(inv => ({
-                    id: inv.id,
-                    full_name: inv.merchant_name,
-                    mobile_number: inv.merchant_mobile,
-                    entity_type: 'pending_signup',
-                    onboarding_status: 'pending' as const,
-                    created_at: inv.created_at,
-                    invitation_token: inv.invitation_token
-                }))
-            ];
+            // Calculate stats
+            const total_merchants = merchantsData?.length || 0;
+            const pending_count = merchantsData?.filter((m: any) => m.onboarding_status === 'pending')?.length || 0;
+            const approved_count = merchantsData?.filter((m: any) => m.onboarding_status === 'approved')?.length || 0;
+            const rejected_count = merchantsData?.filter((m: any) => m.onboarding_status === 'rejected')?.length || 0;
 
-            setMerchants(combinedMerchants);
-
-            // Fetch transactions (empty for now - table doesn't exist yet)
-            setTransactions([]);
+            setStats({ total_merchants, pending_count, approved_count, rejected_count });
         } catch (error) {
             console.error('Error fetching dashboard data:', error);
             toast({
-                title: "Error",
-                description: "Failed to load dashboard data",
-                variant: "destructive"
+                title: 'Error',
+                description: getErrorMessage(error),
+                variant: 'destructive',
             });
         } finally {
             setLoading(false);
         }
-    };
+    }, [navigate, toast]);
 
-    const handleCreateMerchant = async () => {
-        if (!distributorId) return;
-        
-        setCreatingMerchant(true);
+    // Handle create merchant
+    const handleCreateMerchant = useCallback(async () => {
         try {
-            // Get current user (distributor)
-            const { data: { user } } = await supabase.auth.getUser();
-            if (!user) throw new Error('Not authenticated');
+            if (!createMerchantForm.full_name || !createMerchantForm.mobile_number || !createMerchantForm.email) {
+                toast({
+                    title: 'Error',
+                    description: 'Full name, email, and mobile are required',
+                    variant: 'destructive',
+                });
+                return;
+            }
 
-            // Create invitation record (merchant will create their own profile when they sign up)
-            const invitationToken = crypto.randomUUID();
+            if (!createMerchantForm.email.includes('@')) {
+                toast({
+                    title: 'Error',
+                    description: 'Please enter a valid email',
+                    variant: 'destructive',
+                });
+                return;
+            }
+
+            // Generate a temporary password
+            const tempPassword = Math.random().toString(36).slice(-12);
+
+            // Call backend to create merchant auth user
+            const { data: { user } } = await supabase.auth.getUser();
+            if (!user?.id) {
+                toast({
+                    title: 'Error',
+                    description: 'Not authenticated',
+                    variant: 'destructive',
+                });
+                return;
+            }
+
+            const { data: sessionData } = await supabase.auth.getSession();
+            const token = sessionData?.session?.access_token;
+
+            if (!token) {
+                toast({
+                    title: 'Error',
+                    description: 'Session token not available',
+                    variant: 'destructive',
+                });
+                return;
+            }
+
+            const backendUrl = import.meta.env.VITE_BACKEND_URL || 'http://localhost:8888';
+            const url = `${backendUrl}/api/distributor/create-merchant`;
             
-            const { data: invitation, error: inviteError } = await supabase
-                .from('merchant_invitations')
-                .insert({
-                    distributor_id: user.id,
-                    merchant_name: createMerchantForm.full_name,
-                    merchant_mobile: createMerchantForm.mobile_number,
-                    invitation_token: invitationToken,
-                    status: 'pending'
-                })
-                .select();
+            console.log('🔵 Creating merchant with:', {
+                backendUrl,
+                url,
+                email: createMerchantForm.email,
+                fullName: createMerchantForm.full_name,
+            });
 
-            if (inviteError) throw inviteError;
+            const response = await fetch(url, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`,
+                },
+                body: JSON.stringify({
+                    email: createMerchantForm.email,
+                    password: tempPassword,
+                    fullName: createMerchantForm.full_name,
+                    mobileNumber: createMerchantForm.mobile_number,
+                    distributorId: user.id,
+                    businessName: createMerchantForm.business_name || null,
+                    entityType: createMerchantForm.entity_type,
+                    panNumber: createMerchantForm.pan_number || null,
+                    gstNumber: createMerchantForm.gst_number || null,
+                }),
+            });
 
-            const inviteUrl = `${window.location.origin}/invite/${invitationToken}`;
+            console.log('✅ Response status:', response.status);
+
+            if (!response.ok) {
+                const errorData = await response.json();
+                console.error('❌ API error:', errorData);
+                throw new Error(errorData.error?.message || `Failed to create merchant: ${response.statusText}`);
+            }
+
+            const result = await response.json();
+            const { merchantUserId, merchantProfileId } = result.data;
+
+            console.log('✅ Merchant created:', { merchantUserId, merchantProfileId });
 
             toast({
-                title: "Success!",
-                description: `Invitation created for ${createMerchantForm.full_name}! Share this link: ${inviteUrl}`,
+                title: 'Success',
+                description: 'Merchant account created. Redirecting to onboarding...',
             });
 
-            // Reset form
-            setCreateMerchantForm({
-                full_name: '',
-                mobile_number: '',
-                email: '',
-                business_name: '',
-                entity_type: 'sole_proprietor',
-                pan_number: '',
-                gst_number: ''
+            // Navigate to distributor merchant onboarding with merchant data
+            navigate('/distributor/merchant-onboarding', {
+                state: {
+                    merchantUserId,
+                    merchantEmail: createMerchantForm.email,
+                    merchantPassword: tempPassword,
+                    merchantName: createMerchantForm.full_name,
+                    distributorId: user.id,
+                    merchantProfileId,
+                },
             });
-
-            // Refresh merchants list
-            fetchDashboardData();
         } catch (error) {
-            console.error('Error creating merchant invitation:', error);
-            const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-            const details = (error as any)?.message || errorMessage;
-            console.log('🔴 Create Merchant Invitation Error:', { error, details });
+            console.error('❌ Error creating merchant:', error);
+            const message = error instanceof Error ? error.message : String(error);
             toast({
-                title: "Error",
-                description: `Failed to create invitation: ${details}`,
-                variant: "destructive"
-            });
-        } finally {
-            setCreatingMerchant(false);
-        }
-    };
-
-    const handleSignOut = async () => {
-        try {
-            await supabase.auth.signOut();
-            navigate('/');
-        } catch (error) {
-            console.error('Sign out error:', error);
-            toast({
-                title: "Error",
-                description: "Failed to sign out",
-                variant: "destructive"
+                title: 'Error',
+                description: message || 'Failed to create merchant. Make sure backend is running.',
+                variant: 'destructive',
             });
         }
-    };
+    }, [createMerchantForm, navigate, toast]);
 
-    const sendWhatsAppInvite = async () => {
-        setSending(true);
+    // Handle send invitation
+    const handleSendInvitation = useCallback(async () => {
         try {
-            const { data: { user } } = await supabase.auth.getUser();
-            if (!user) return;
+            if (!inviteData.name || !inviteData.mobile || !inviteData.email) {
+                toast({
+                    title: 'Error',
+                    description: 'Please fill in all invitation fields',
+                    variant: 'destructive',
+                });
+                return;
+            }
 
-            const token = crypto.randomUUID();
+            setSending(true);
+            const invitationToken = crypto.randomUUID();
 
-            const { error } = await supabase
-                .from('merchant_invitations')
-                .insert({
-                    distributor_id: user.id,
+            const { error } = await supabase.from('merchant_invitations').insert([
+                {
+                    distributor_id: distributorId,
                     merchant_name: inviteData.name,
                     merchant_mobile: inviteData.mobile,
-                    invitation_token: token,
-                    status: 'sent',
-                    sent_via: 'whatsapp'
-                });
+                    merchant_email: inviteData.email,
+                    invitation_token: invitationToken,
+                    status: 'pending',
+                    sent_via: 'link',
+                },
+            ]);
 
             if (error) throw error;
 
-            const inviteUrl = `${window.location.origin}/invite/${token}`;
-            const message = encodeURIComponent(
-                `Hi ${inviteData.name}! You're invited to join our merchant platform. Complete your onboarding here: ${inviteUrl}`
-            );
-            const whatsappUrl = `https://wa.me/${inviteData.mobile.replace(/[^0-9]/g, '')}?text=${message}`;
-
-            window.open(whatsappUrl, '_blank');
-
+            const invitationLink = `${window.location.origin}/invite/${invitationToken}`;
+            
             toast({
-                title: "Invitation Sent!",
-                description: "WhatsApp invitation has been sent to the merchant"
+                title: 'Success',
+                description: `Invitation created. Share this link: ${invitationLink}`,
             });
 
             setInviteDialogOpen(false);
-            setInviteData({ name: '', mobile: '' });
-            fetchDashboardData();
+            setInviteData({ name: '', mobile: '', email: '' });
         } catch (error) {
-            console.error('Error sending invite:', error);
+            console.error('Error sending invitation:', error);
             toast({
-                title: "Error",
-                description: "Failed to send invitation",
-                variant: "destructive"
+                title: 'Error',
+                description: getErrorMessage(error),
+                variant: 'destructive',
             });
         } finally {
             setSending(false);
         }
-    };
+    }, [inviteData, distributorId, toast]);
 
-    const getStatusBadge = (status: string) => {
-        const variants: Record<string, { color: string; icon: React.ReactNode }> = {
-            'pending': { color: 'bg-yellow-100 text-yellow-800', icon: <Clock className="w-3 h-3" /> },
-            'created': { color: 'bg-blue-100 text-blue-800', icon: <Clock className="w-3 h-3" /> },
-            'submitted': { color: 'bg-blue-100 text-blue-800', icon: <Clock className="w-3 h-3" /> },
-            'approved': { color: 'bg-green-100 text-green-800', icon: <CheckCircle className="w-3 h-3" /> },
-            'rejected': { color: 'bg-red-100 text-red-800', icon: <XCircle className="w-3 h-3" /> }
-        };
+    // Handle payout configuration
+    const handleSavePayoutConfig = useCallback(async () => {
+        try {
+            if (!distributorId) return;
 
-        const variant = variants[status] || variants['pending'];
+            setSavingPayout(true);
+            const { error } = await supabase.from('distributor_configs').upsert(
+                [
+                    {
+                        distributor_id: distributorId,
+                        config_type: 'payout',
+                        config_data: payoutForm,
+                    },
+                ],
+                { onConflict: 'distributor_id,config_type' }
+            );
 
-        return (
-            <Badge className={`${variant.color} flex items-center gap-1`}>
-                {variant.icon}
-                {status.replace('_', ' ')}
-            </Badge>
-        );
-    };
+            if (error) throw error;
 
-    const filteredMerchants = merchants.filter(merchant => {
-        const matchesSearch = merchant.full_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-            merchant.mobile_number.includes(searchTerm);
-        const matchesFilter = filterStatus === 'all' || merchant.onboarding_status === filterStatus;
+            toast({
+                title: 'Success',
+                description: 'Payout configuration saved',
+            });
+        } catch (error) {
+            console.error('Error saving payout config:', error);
+            toast({
+                title: 'Error',
+                description: getErrorMessage(error),
+                variant: 'destructive',
+            });
+        } finally {
+            setSavingPayout(false);
+        }
+    }, [payoutForm, distributorId, toast]);
+
+    // Handle Aadhaar configuration
+    const handleSaveAadhaarConfig = useCallback(async () => {
+        try {
+            if (!distributorId) return;
+
+            setSavingAadhaar(true);
+            const { error } = await supabase.from('distributor_configs').upsert(
+                [
+                    {
+                        distributor_id: distributorId,
+                        config_type: 'aadhaar',
+                        config_data: aadhaarForm,
+                    },
+                ],
+                { onConflict: 'distributor_id,config_type' }
+            );
+
+            if (error) throw error;
+
+            toast({
+                title: 'Success',
+                description: 'Aadhaar configuration saved',
+            });
+        } catch (error) {
+            console.error('Error saving Aadhaar config:', error);
+            toast({
+                title: 'Error',
+                description: getErrorMessage(error),
+                variant: 'destructive',
+            });
+        } finally {
+            setSavingAadhaar(false);
+        }
+    }, [aadhaarForm, distributorId, toast]);
+
+    // Handle logout
+    const handleLogout = useCallback(async () => {
+        try {
+            const { error } = await supabase.auth.signOut();
+            if (error) throw error;
+            navigate('/auth');
+        } catch (error) {
+            console.error('Error logging out:', error);
+            toast({
+                title: 'Error',
+                description: getErrorMessage(error),
+                variant: 'destructive',
+            });
+        }
+    }, [navigate, toast]);
+
+    useEffect(() => {
+        fetchDashboardData();
+    }, [fetchDashboardData]);
+
+    const filteredMerchants = merchants.filter(m => {
+        const matchesSearch = m.full_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                             m.business_name?.toLowerCase().includes(searchTerm.toLowerCase());
+        const matchesFilter = filterStatus === 'all' || m.onboarding_status === filterStatus;
         return matchesSearch && matchesFilter;
     });
 
-    if (loading) {
-        return (
-            <div className="flex items-center justify-center min-h-screen">
-                <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div>
-            </div>
-        );
-    }
-
-    const menuItems = [
-        { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-        { id: 'create-merchant', label: 'Create Merchant', icon: Plus },
-        { id: 'transactions', label: 'Transactions', icon: CreditCard },
-        { 
-            id: 'payment-products', 
-            label: 'Payment Products', 
-            icon: Wallet,
-            submenu: [
-                { id: 'payout', label: 'Payout', icon: Wallet },
-                { id: 'aadhaar', label: 'Aadhaar Validate', icon: Smartphone }
-            ]
-        },
+    const chartData = [
+        { name: 'Pending', value: stats?.pending_count || 0 },
+        { name: 'Approved', value: stats?.approved_count || 0 },
+        { name: 'Rejected', value: stats?.rejected_count || 0 },
     ];
 
-    const isSubmenuItem = (id: string): boolean => {
-        return menuItems.some(item => item.submenu?.some(sub => sub.id === id));
-    };
-
-    const getParentMenu = (id: string): string | null => {
-        for (const item of menuItems) {
-            if (item.submenu?.some(sub => sub.id === id)) {
-                return item.id;
-            }
-        }
-        return null;
-    };
+    const menuItems = [
+        { id: 'dashboard', label: 'Dashboard', icon: 'chart' },
+        { id: 'create-merchant', label: 'Create Merchant', icon: 'users' },
+        { id: 'invitations', label: 'Invitations', icon: 'mail' },
+        { id: 'payments', label: 'Payment Products', icon: 'settings', hasSubmenu: true },
+        { id: 'settings', label: 'Settings', icon: 'settings' },
+    ];
 
     return (
-        <div className="min-h-screen bg-background">
-            {/* Top Header */}
-            <div className="border-b bg-white shadow-sm">
-                <div className="flex justify-between items-center px-8 py-4">
-                    <div>
-                        <h1 className="text-2xl font-bold">Distributor Dashboard</h1>
-                        <p className="text-sm text-muted-foreground">Manage your merchant network & payment products</p>
-                    </div>
-                    <Button variant="outline" onClick={handleSignOut}>
-                        <LogOut className="h-4 w-4 mr-2" />
-                        Sign Out
+        <div className="flex h-screen bg-gray-50">
+            {/* Sidebar */}
+            <div className={`${sidebarOpen ? 'w-64' : 'w-20'} bg-white border-r border-gray-200 transition-all duration-300 flex flex-col`}>
+                <div className="p-6 border-b border-gray-200 flex items-center justify-between">
+                    {sidebarOpen && <h1 className="text-xl font-bold text-gray-900">Dashboard</h1>}
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setSidebarOpen(!sidebarOpen)}
+                    >
+                        {sidebarOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+                    </Button>
+                </div>
+
+                <nav className="flex-1 px-3 py-6 space-y-2">
+                    {menuItems.map(item => (
+                        <button
+                            key={item.id}
+                            onClick={() => setActiveTab(item.id)}
+                            className={`w-full flex items-center gap-3 px-4 py-2 rounded-lg transition-colors ${
+                                activeTab === item.id
+                                    ? 'bg-blue-50 text-blue-600 font-medium'
+                                    : 'text-gray-700 hover:bg-gray-100'
+                            }`}
+                        >
+                            {item.id === 'chart' && <BarChart className="h-4 w-4" />}
+                            {item.id === 'users' && <Users className="h-4 w-4" />}
+                            {item.id === 'mail' && <MessageSquare className="h-4 w-4" />}
+                            {item.id === 'settings' && <Settings className="h-4 w-4" />}
+                            {sidebarOpen && <span>{item.label}</span>}
+                        </button>
+                    ))}
+                </nav>
+
+                <div className="p-3 border-t border-gray-200">
+                    <Button
+                        variant="outline"
+                        className="w-full"
+                        onClick={handleLogout}
+                    >
+                        {sidebarOpen ? (
+                            <>
+                                <LogOut className="h-4 w-4 mr-2" />
+                                Logout
+                            </>
+                        ) : (
+                            <LogOut className="h-4 w-4" />
+                        )}
                     </Button>
                 </div>
             </div>
 
-            {/* Main Layout */}
-            <div className="flex">
-                {/* Left Sidebar */}
-                <div className="w-64 bg-slate-50 border-r min-h-[calc(100vh-120px)]">
-                    <nav className="p-4 space-y-2">
-                        {menuItems.map((item) => {
-                            const Icon = item.icon;
-                            const isActive = activeTab === item.id;
-                            const hasSubmenu = item.submenu && item.submenu.length > 0;
-                            const isParentOfActive = item.submenu?.some(sub => activeTab === sub.id);
-                            
-                            return (
-                                <div key={item.id}>
-                                    {/* Main Menu Item */}
-                                    <button
-                                        onClick={() => setActiveTab(item.id)}
-                                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-colors text-left ${
-                                            (isActive || isParentOfActive)
-                                                ? 'bg-primary text-white'
-                                                : 'text-foreground hover:bg-slate-100'
-                                        }`}
-                                    >
-                                        <Icon className="w-5 h-5" />
-                                        <span className="font-medium">{item.label}</span>
-                                    </button>
-
-                                    {/* Submenu Items */}
-                                    {hasSubmenu && isParentOfActive && (
-                                        <div className="ml-6 mt-2 space-y-1">
-                                            {item.submenu.map((subitem) => {
-                                                const SubIcon = subitem.icon;
-                                                const isSubActive = activeTab === subitem.id;
-                                                return (
-                                                    <button
-                                                        key={subitem.id}
-                                                        onClick={() => setActiveTab(subitem.id)}
-                                                        className={`w-full flex items-center gap-2 px-3 py-2 rounded text-sm transition-colors text-left ${
-                                                            isSubActive
-                                                                ? 'bg-primary/20 text-primary font-medium'
-                                                                : 'text-muted-foreground hover:bg-slate-100'
-                                                        }`}
-                                                    >
-                                                        <SubIcon className="w-4 h-4" />
-                                                        <span>{subitem.label}</span>
-                                                    </button>
-                                                );
-                                            })}
-                                        </div>
-                                    )}
-                                </div>
-                            );
-                        })}
-                    </nav>
-                </div>
-
-                {/* Right Content Area */}
-                <div className="flex-1 p-8 overflow-auto">
-                    {/* DASHBOARD */}
+            {/* Main Content */}
+            <div className="flex-1 overflow-auto">
+                <div className="p-8 space-y-8">
+                    {/* Dashboard Tab */}
                     {activeTab === 'dashboard' && (
-                        <div className="space-y-6">
-                            {/* Stats Cards */}
-                            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                                <Card>
-                                    <CardHeader className="flex flex-row items-center justify-between pb-2">
-                                        <CardTitle className="text-sm font-medium">Total Merchants</CardTitle>
-                                        <Users className="h-4 w-4 text-muted-foreground" />
-                                    </CardHeader>
-                                    <CardContent>
-                                        <div className="text-2xl font-bold">{stats?.total_merchants || 0}</div>
-                                    </CardContent>
-                                </Card>
-
-                                <Card>
-                                    <CardHeader className="flex flex-row items-center justify-between pb-2">
-                                        <CardTitle className="text-sm font-medium">Pending</CardTitle>
-                                        <Clock className="h-4 w-4 text-yellow-500" />
-                                    </CardHeader>
-                                    <CardContent>
-                                        <div className="text-2xl font-bold">{stats?.pending_count || 0}</div>
-                                    </CardContent>
-                                </Card>
-
-                                <Card>
-                                    <CardHeader className="flex flex-row items-center justify-between pb-2">
-                                        <CardTitle className="text-sm font-medium">Approved</CardTitle>
-                                        <CheckCircle className="h-4 w-4 text-green-500" />
-                                    </CardHeader>
-                                    <CardContent>
-                                        <div className="text-2xl font-bold">{stats?.approved_count || 0}</div>
-                                    </CardContent>
-                                </Card>
-
-                                <Card>
-                                    <CardHeader className="flex flex-row items-center justify-between pb-2">
-                                        <CardTitle className="text-sm font-medium">Rejected</CardTitle>
-                                        <XCircle className="h-4 w-4 text-red-500" />
-                                    </CardHeader>
-                                    <CardContent>
-                                        <div className="text-2xl font-bold">{stats?.rejected_count || 0}</div>
-                                    </CardContent>
-                                </Card>
+                        <div className="space-y-8">
+                            <div>
+                                <h2 className="text-3xl font-bold text-gray-900">Dashboard</h2>
+                                <p className="text-gray-600">Welcome to your distributor dashboard</p>
                             </div>
+
+                            {/* Stats Cards */}
+                            {stats && (
+                                <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+                                    <Card>
+                                        <CardContent className="pt-6">
+                                            <div className="flex items-center justify-between">
+                                                <div>
+                                                    <p className="text-gray-600 text-sm font-medium">Total Merchants</p>
+                                                    <p className="text-3xl font-bold text-gray-900">{stats.total_merchants}</p>
+                                                </div>
+                                                <Users className="h-8 w-8 text-blue-500" />
+                                            </div>
+                                        </CardContent>
+                                    </Card>
+                                    <Card>
+                                        <CardContent className="pt-6">
+                                            <div className="flex items-center justify-between">
+                                                <div>
+                                                    <p className="text-gray-600 text-sm font-medium">Pending</p>
+                                                    <p className="text-3xl font-bold text-gray-900">{stats.pending_count}</p>
+                                                </div>
+                                                <Calendar className="h-8 w-8 text-yellow-500" />
+                                            </div>
+                                        </CardContent>
+                                    </Card>
+                                    <Card>
+                                        <CardContent className="pt-6">
+                                            <div className="flex items-center justify-between">
+                                                <div>
+                                                    <p className="text-gray-600 text-sm font-medium">Approved</p>
+                                                    <p className="text-3xl font-bold text-gray-900">{stats.approved_count}</p>
+                                                </div>
+                                                <CheckCircle className="h-8 w-8 text-green-500" />
+                                            </div>
+                                        </CardContent>
+                                    </Card>
+                                    <Card>
+                                        <CardContent className="pt-6">
+                                            <div className="flex items-center justify-between">
+                                                <div>
+                                                    <p className="text-gray-600 text-sm font-medium">Rejected</p>
+                                                    <p className="text-3xl font-bold text-gray-900">{stats.rejected_count}</p>
+                                                </div>
+                                                <XCircle className="h-8 w-8 text-red-500" />
+                                            </div>
+                                        </CardContent>
+                                    </Card>
+                                </div>
+                            )}
+
+                            {/* Chart */}
+                            <Card>
+                                <CardHeader>
+                                    <CardTitle>Merchant Status Overview</CardTitle>
+                                </CardHeader>
+                                <CardContent>
+                                    <ResponsiveContainer width="100%" height={300}>
+                                        <BarChart data={chartData}>
+                                            <CartesianGrid strokeDasharray="3 3" />
+                                            <XAxis dataKey="name" />
+                                            <YAxis />
+                                            <Tooltip />
+                                            <Bar dataKey="value" fill="#3b82f6" />
+                                        </BarChart>
+                                    </ResponsiveContainer>
+                                </CardContent>
+                            </Card>
 
                             {/* Merchants List */}
                             <Card>
                                 <CardHeader>
-                                    <div className="flex justify-between items-center">
-                                        <CardTitle>Your Merchants</CardTitle>
-                                        <Dialog open={inviteDialogOpen} onOpenChange={setInviteDialogOpen}>
-                                            <DialogTrigger asChild>
-                                                <Button>
-                                                    <Send className="w-4 h-4 mr-2" />
-                                                    Invite via WhatsApp
-                                                </Button>
-                                            </DialogTrigger>
-                                            <DialogContent>
-                                                <DialogHeader>
-                                                    <DialogTitle>Invite New Merchant via WhatsApp</DialogTitle>
-                                                </DialogHeader>
-                                                <div className="space-y-4 pt-4">
-                                                    <div>
-                                                        <Label htmlFor="name">Merchant Name</Label>
-                                                        <Input
-                                                            id="name"
-                                                            value={inviteData.name}
-                                                            onChange={(e) => setInviteData({ ...inviteData, name: e.target.value })}
-                                                            placeholder="Enter merchant name"
-                                                        />
-                                                    </div>
-                                                    <div>
-                                                        <Label htmlFor="mobile">Mobile Number</Label>
-                                                        <Input
-                                                            id="mobile"
-                                                            value={inviteData.mobile}
-                                                            onChange={(e) => setInviteData({ ...inviteData, mobile: e.target.value })}
-                                                            placeholder="+91 98765 43210"
-                                                        />
-                                                    </div>
-                                                    <Button
-                                                        onClick={sendWhatsAppInvite}
-                                                        disabled={sending || !inviteData.name || !inviteData.mobile}
-                                                        className="w-full"
-                                                    >
-                                                        {sending ? 'Sending...' : 'Send WhatsApp Invite'}
-                                                    </Button>
-                                                </div>
-                                            </DialogContent>
-                                        </Dialog>
-                                    </div>
+                                    <CardTitle>Merchants</CardTitle>
                                 </CardHeader>
                                 <CardContent>
                                     <div className="space-y-4">
                                         <div className="flex gap-4">
                                             <Input
-                                                placeholder="Search by name or mobile..."
+                                                placeholder="Search merchants..."
                                                 value={searchTerm}
                                                 onChange={(e) => setSearchTerm(e.target.value)}
                                                 className="flex-1"
@@ -525,391 +555,232 @@ export default function DistributorDashboard() {
                                                 <SelectContent>
                                                     <SelectItem value="all">All Status</SelectItem>
                                                     <SelectItem value="pending">Pending</SelectItem>
-                                                    <SelectItem value="created">Created</SelectItem>
-                                                    <SelectItem value="submitted">Submitted</SelectItem>
                                                     <SelectItem value="approved">Approved</SelectItem>
                                                     <SelectItem value="rejected">Rejected</SelectItem>
                                                 </SelectContent>
                                             </Select>
                                         </div>
 
-                                        {filteredMerchants.length === 0 ? (
-                                            <p className="text-center text-muted-foreground py-8">No merchants found</p>
-                                        ) : (
-                                            filteredMerchants.map((merchant) => (
-                                                <div key={merchant.id} className="flex items-center justify-between p-4 border rounded-lg hover:bg-accent/50 transition-colors">
-                                                    <div className="flex-1">
-                                                        <h3 className="font-semibold">{merchant.full_name}</h3>
-                                                        <p className="text-sm text-muted-foreground">{merchant.mobile_number}</p>
-                                                        <p className="text-xs text-muted-foreground mt-1">
-                                                            {merchant.entity_type !== 'pending_signup' && merchant.entity_type} {merchant.entity_type !== 'pending_signup' && '•'} {new Date(merchant.created_at).toLocaleDateString()}
-                                                        </p>
-                                                        {merchant.rejection_reason && (
-                                                            <p className="text-xs text-red-600 mt-1">
-                                                                Reason: {merchant.rejection_reason}
-                                                            </p>
-                                                        )}
-                                                        {merchant.entity_type === 'pending_signup' && merchant.invitation_token && (
-                                                            <div className="mt-2">
-                                                                <p className="text-xs text-amber-600 font-medium">Awaiting signup...</p>
-                                                                <p className="text-xs text-gray-500 break-all mt-1">
-                                                                    Link: {window.location.origin}/invite/{merchant.invitation_token}
-                                                                </p>
-                                                            </div>
-                                                        )}
+                                        <div className="divide-y">
+                                            {filteredMerchants.map(merchant => (
+                                                <div key={merchant.id} className="py-4 flex items-center justify-between">
+                                                    <div>
+                                                        <p className="font-medium text-gray-900">{merchant.full_name}</p>
+                                                        <p className="text-sm text-gray-600">{merchant.business_name}</p>
                                                     </div>
-                                                    <div className="flex items-center gap-3">
-                                                        {getStatusBadge(merchant.onboarding_status)}
-                                                        <Button variant="outline" size="sm">View Details</Button>
+                                                    <div className="flex items-center gap-4">
+                                                        <span className={`px-3 py-1 rounded-full text-sm font-medium ${
+                                                            merchant.onboarding_status === 'approved' ? 'bg-green-100 text-green-800' :
+                                                            merchant.onboarding_status === 'rejected' ? 'bg-red-100 text-red-800' :
+                                                            'bg-yellow-100 text-yellow-800'
+                                                        }`}>
+                                                            {merchant.onboarding_status}
+                                                        </span>
                                                     </div>
                                                 </div>
-                                            ))
-                                        )}
+                                            ))}
+                                        </div>
                                     </div>
                                 </CardContent>
                             </Card>
                         </div>
                     )}
 
-                    {/* CREATE MERCHANT */}
+                    {/* Create Merchant Tab */}
                     {activeTab === 'create-merchant' && (
-                        <div>
-                            <Card>
-                                <CardHeader>
-                                    <CardTitle className="flex items-center gap-2">
-                                        <Plus className="w-5 h-5" />
-                                        Create New Merchant
-                                    </CardTitle>
-                                </CardHeader>
-                                <CardContent>
-                                    <div className="max-w-2xl space-y-6">
-                                        {/* Personal Information */}
-                                        <div className="space-y-4">
-                                            <h3 className="font-semibold text-lg">Personal Information</h3>
-                                            <div className="grid grid-cols-2 gap-4">
-                                                <div>
-                                                    <Label htmlFor="full_name">Full Name *</Label>
-                                                    <Input
-                                                        id="full_name"
-                                                        value={createMerchantForm.full_name}
-                                                        onChange={(e) => setCreateMerchantForm({ ...createMerchantForm, full_name: e.target.value })}
-                                                        placeholder="John Doe"
-                                                    />
-                                                </div>
-                                                <div>
-                                                    <Label htmlFor="mobile">Mobile Number *</Label>
-                                                    <Input
-                                                        id="mobile"
-                                                        value={createMerchantForm.mobile_number}
-                                                        onChange={(e) => setCreateMerchantForm({ ...createMerchantForm, mobile_number: e.target.value })}
-                                                        placeholder="+91 98765 43210"
-                                                    />
-                                                </div>
-                                                <div className="col-span-2">
-                                                    <Label htmlFor="email">Email *</Label>
-                                                    <Input
-                                                        id="email"
-                                                        type="email"
-                                                        value={createMerchantForm.email}
-                                                        onChange={(e) => setCreateMerchantForm({ ...createMerchantForm, email: e.target.value })}
-                                                        placeholder="john@example.com"
-                                                    />
-                                                </div>
-                                            </div>
-                                        </div>
-
-                                        {/* Business Information */}
-                                        <div className="space-y-4">
-                                            <h3 className="font-semibold text-lg">Business Information</h3>
-                                            <div className="grid grid-cols-2 gap-4">
-                                                <div>
-                                                    <Label htmlFor="business_name">Business Name *</Label>
-                                                    <Input
-                                                        id="business_name"
-                                                        value={createMerchantForm.business_name}
-                                                        onChange={(e) => setCreateMerchantForm({ ...createMerchantForm, business_name: e.target.value })}
-                                                        placeholder="My Store"
-                                                    />
-                                                </div>
-                                                <div>
-                                                    <Label htmlFor="entity_type">Entity Type *</Label>
-                                                    <Select value={createMerchantForm.entity_type} onValueChange={(value) => setCreateMerchantForm({ ...createMerchantForm, entity_type: value })}>
-                                                        <SelectTrigger>
-                                                            <SelectValue />
-                                                        </SelectTrigger>
-                                                        <SelectContent>
-                                                            <SelectItem value="sole_proprietor">Sole Proprietor</SelectItem>
-                                                            <SelectItem value="partnership">Partnership</SelectItem>
-                                                            <SelectItem value="pvt_ltd">Pvt Ltd</SelectItem>
-                                                            <SelectItem value="llp">LLP</SelectItem>
-                                                        </SelectContent>
-                                                    </Select>
-                                                </div>
-                                                <div>
-                                                    <Label htmlFor="pan">PAN Number</Label>
-                                                    <Input
-                                                        id="pan"
-                                                        value={createMerchantForm.pan_number}
-                                                        onChange={(e) => setCreateMerchantForm({ ...createMerchantForm, pan_number: e.target.value })}
-                                                        placeholder="AAAAA1234A"
-                                                    />
-                                                </div>
-                                                <div>
-                                                    <Label htmlFor="gst">GST Number</Label>
-                                                    <Input
-                                                        id="gst"
-                                                        value={createMerchantForm.gst_number}
-                                                        onChange={(e) => setCreateMerchantForm({ ...createMerchantForm, gst_number: e.target.value })}
-                                                        placeholder="18AABCT1234A1Z0"
-                                                    />
-                                                </div>
-                                            </div>
-                                        </div>
-
-                                        <Button
-                                            onClick={handleCreateMerchant}
-                                            disabled={creatingMerchant || !createMerchantForm.full_name || !createMerchantForm.mobile_number}
-                                            className="w-full"
-                                            size="lg"
-                                        >
-                                            {creatingMerchant ? 'Creating...' : 'Create Merchant'}
-                                        </Button>
-                                    </div>
-                                </CardContent>
-                            </Card>
-                        </div>
-                    )}
-
-                    {/* TRANSACTIONS */}
-                    {activeTab === 'transactions' && (
-                        <div>
-                            <Card>
-                                <CardHeader>
-                                    <CardTitle>Merchant Transactions</CardTitle>
-                                </CardHeader>
-                                <CardContent>
-                                    <div className="space-y-4">
-                                        {transactions.length === 0 ? (
-                                            <p className="text-center text-muted-foreground py-8">No transactions found</p>
-                                        ) : (
-                                            <div className="overflow-x-auto">
-                                                <table className="w-full text-sm">
-                                                    <thead>
-                                                        <tr className="border-b">
-                                                            <th className="text-left py-3 px-4 font-semibold">Merchant</th>
-                                                            <th className="text-left py-3 px-4 font-semibold">Amount</th>
-                                                            <th className="text-left py-3 px-4 font-semibold">Payment Method</th>
-                                                            <th className="text-left py-3 px-4 font-semibold">Status</th>
-                                                            <th className="text-left py-3 px-4 font-semibold">Date</th>
-                                                        </tr>
-                                                    </thead>
-                                                    <tbody>
-                                                        {transactions.map((txn) => (
-                                                            <tr key={txn.id} className="border-b hover:bg-accent/50">
-                                                                <td className="py-3 px-4">{txn.merchant_name}</td>
-                                                                <td className="py-3 px-4 font-semibold">₹{txn.amount.toFixed(2)}</td>
-                                                                <td className="py-3 px-4">{txn.payment_method}</td>
-                                                                <td className="py-3 px-4">{getStatusBadge(txn.status)}</td>
-                                                                <td className="py-3 px-4">{new Date(txn.transaction_date).toLocaleDateString()}</td>
-                                                            </tr>
-                                                        ))}
-                                                    </tbody>
-                                                </table>
-                                            </div>
-                                        )}
-                                    </div>
-                                </CardContent>
-                            </Card>
-                        </div>
-                    )}
-
-                    {/* PAYMENT PRODUCTS */}
-                    {activeTab === 'payment-products' && (
                         <div className="space-y-6">
-                            <Card>
-                                <CardHeader>
-                                    <CardTitle className="flex items-center gap-2">
-                                        <Wallet className="w-5 h-5" />
-                                        Payment Products
-                                    </CardTitle>
-                                </CardHeader>
-                                <CardContent>
-                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                        <div 
-                                            onClick={() => setActiveTab('payout')}
-                                            className="p-6 border rounded-lg hover:bg-accent/50 cursor-pointer transition-colors"
-                                        >
-                                            <div className="flex items-center gap-3 mb-2">
-                                                <Wallet className="w-6 h-6 text-primary" />
-                                                <h3 className="font-semibold text-lg">Payout</h3>
-                                            </div>
-                                            <p className="text-sm text-muted-foreground">Configure settlement and payment policies for your merchants</p>
-                                            <Button variant="link" className="mt-3">Configure →</Button>
-                                        </div>
-
-                                        <div 
-                                            onClick={() => setActiveTab('aadhaar')}
-                                            className="p-6 border rounded-lg hover:bg-accent/50 cursor-pointer transition-colors"
-                                        >
-                                            <div className="flex items-center gap-3 mb-2">
-                                                <Smartphone className="w-6 h-6 text-primary" />
-                                                <h3 className="font-semibold text-lg">Aadhaar Validate</h3>
-                                            </div>
-                                            <p className="text-sm text-muted-foreground">Enable Aadhaar verification for customer KYC</p>
-                                            <Button variant="link" className="mt-3">Configure →</Button>
-                                        </div>
-                                    </div>
-                                </CardContent>
-                            </Card>
-                        </div>
-                    )}
-
-                    {/* PAYOUT - Subsection of Payment Products */}
-                    {activeTab === 'payout' && (
-                        <div>
-                            <div className="mb-6">
-                                <Button 
-                                    variant="ghost" 
-                                    onClick={() => setActiveTab('payment-products')}
-                                    className="mb-4"
-                                >
-                                    ← Back to Payment Products
-                                </Button>
+                            <div>
+                                <h2 className="text-3xl font-bold text-gray-900">Create Merchant</h2>
+                                <p className="text-gray-600">Add a new merchant to your network</p>
                             </div>
-                            <Card>
-                                <CardHeader>
-                                    <CardTitle className="flex items-center gap-2">
-                                        <Wallet className="w-5 h-5" />
-                                        Payout Configuration
-                                    </CardTitle>
-                                </CardHeader>
-                                <CardContent>
-                                    <div className="max-w-2xl space-y-4">
-                                        <div className="flex items-center justify-between p-4 border rounded-lg bg-accent/50">
-                                            <div>
-                                                <h4 className="font-semibold">Enable Payout</h4>
-                                                <p className="text-sm text-muted-foreground">Allow merchants to request payouts</p>
-                                            </div>
-                                            <input
-                                                type="checkbox"
-                                                checked={payoutForm.active}
-                                                onChange={(e) => setPayoutForm({ ...payoutForm, active: e.target.checked })}
-                                                className="w-6 h-6 cursor-pointer"
-                                            />
-                                        </div>
 
-                                        {payoutForm.active && (
-                                            <>
-                                                <div className="grid grid-cols-2 gap-4">
-                                                    <div>
-                                                        <Label htmlFor="settlement_frequency">Settlement Frequency</Label>
-                                                        <Select value={payoutForm.settlement_frequency} onValueChange={(value) => setPayoutForm({ ...payoutForm, settlement_frequency: value })}>
-                                                            <SelectTrigger>
-                                                                <SelectValue />
-                                                            </SelectTrigger>
-                                                            <SelectContent>
-                                                                <SelectItem value="daily">Daily</SelectItem>
-                                                                <SelectItem value="weekly">Weekly</SelectItem>
-                                                                <SelectItem value="bi_weekly">Bi-weekly</SelectItem>
-                                                                <SelectItem value="monthly">Monthly</SelectItem>
-                                                            </SelectContent>
-                                                        </Select>
-                                                    </div>
-                                                    <div>
-                                                        <Label htmlFor="min_payout">Minimum Payout Amount (₹)</Label>
-                                                        <Input
-                                                            id="min_payout"
-                                                            type="number"
-                                                            value={payoutForm.minimum_payout}
-                                                            onChange={(e) => setPayoutForm({ ...payoutForm, minimum_payout: e.target.value })}
-                                                            placeholder="1000"
-                                                        />
-                                                    </div>
-                                                </div>
-                                                <div>
-                                                    <Label htmlFor="payout_notes">Additional Notes</Label>
-                                                    <Textarea
-                                                        id="payout_notes"
-                                                        value={payoutForm.notes}
-                                                        onChange={(e) => setPayoutForm({ ...payoutForm, notes: e.target.value })}
-                                                        placeholder="Any additional notes about payout policy..."
-                                                    />
-                                                </div>
-                                                <Button className="w-full">Save Payout Configuration</Button>
-                                            </>
-                                        )}
+                            <Card>
+                                <CardContent className="pt-6">
+                                    <div className="space-y-4">
+                                        <Input
+                                            placeholder="Full Name"
+                                            value={createMerchantForm.full_name}
+                                            onChange={(e) => setCreateMerchantForm({ ...createMerchantForm, full_name: e.target.value })}
+                                        />
+                                        <Input
+                                            placeholder="Mobile Number"
+                                            type="tel"
+                                            value={createMerchantForm.mobile_number}
+                                            onChange={(e) => setCreateMerchantForm({ ...createMerchantForm, mobile_number: e.target.value })}
+                                        />
+                                        <Input
+                                            placeholder="Email"
+                                            type="email"
+                                            value={createMerchantForm.email}
+                                            onChange={(e) => setCreateMerchantForm({ ...createMerchantForm, email: e.target.value })}
+                                        />
+                                        <Input
+                                            placeholder="Business Name"
+                                            value={createMerchantForm.business_name}
+                                            onChange={(e) => setCreateMerchantForm({ ...createMerchantForm, business_name: e.target.value })}
+                                        />
+                                        <Select value={createMerchantForm.entity_type} onValueChange={(value) => setCreateMerchantForm({ ...createMerchantForm, entity_type: value })}>
+                                            <SelectTrigger>
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="sole_proprietor">Sole Proprietor</SelectItem>
+                                                <SelectItem value="partnership">Partnership</SelectItem>
+                                                <SelectItem value="pvt_ltd">Pvt Ltd</SelectItem>
+                                                <SelectItem value="llp">LLP</SelectItem>
+                                                <SelectItem value="ngo">NGO</SelectItem>
+                                                <SelectItem value="trust">Trust</SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                        <Input
+                                            placeholder="PAN Number"
+                                            value={createMerchantForm.pan_number}
+                                            onChange={(e) => setCreateMerchantForm({ ...createMerchantForm, pan_number: e.target.value })}
+                                        />
+                                        <Input
+                                            placeholder="GST Number"
+                                            value={createMerchantForm.gst_number}
+                                            onChange={(e) => setCreateMerchantForm({ ...createMerchantForm, gst_number: e.target.value })}
+                                        />
+                                        <Button onClick={handleCreateMerchant} className="w-full">Create Merchant</Button>
                                     </div>
                                 </CardContent>
                             </Card>
                         </div>
                     )}
 
-                    {/* AADHAAR - Subsection of Payment Products */}
-                    {activeTab === 'aadhaar' && (
-                        <div>
-                            <div className="mb-6">
-                                <Button 
-                                    variant="ghost" 
-                                    onClick={() => setActiveTab('payment-products')}
-                                    className="mb-4"
-                                >
-                                    ← Back to Payment Products
-                                </Button>
+                    {/* Invitations Tab */}
+                    {activeTab === 'invitations' && (
+                        <div className="space-y-6">
+                            <div className="flex items-center justify-between">
+                                <div>
+                                    <h2 className="text-3xl font-bold text-gray-900">Send Invitations</h2>
+                                    <p className="text-gray-600">Invite merchants to join your network</p>
+                                </div>
+                                <Button onClick={() => setInviteDialogOpen(true)}>Send Invitation</Button>
                             </div>
+
+                            {inviteDialogOpen && (
+                                <Card>
+                                    <CardContent className="pt-6">
+                                        <div className="space-y-4">
+                                            <Input
+                                                placeholder="Merchant Name"
+                                                value={inviteData.name}
+                                                onChange={(e) => setInviteData({ ...inviteData, name: e.target.value })}
+                                            />
+                                            <Input
+                                                placeholder="Mobile Number"
+                                                value={inviteData.mobile}
+                                                onChange={(e) => setInviteData({ ...inviteData, mobile: e.target.value })}
+                                            />
+                                            <Input
+                                                placeholder="Email"
+                                                type="email"
+                                                value={inviteData.email}
+                                                onChange={(e) => setInviteData({ ...inviteData, email: e.target.value })}
+                                            />
+                                            <div className="flex gap-2">
+                                                <Button onClick={handleSendInvitation} disabled={sending} className="flex-1">
+                                                    {sending ? 'Sending...' : 'Send Invitation'}
+                                                </Button>
+                                                <Button variant="outline" onClick={() => setInviteDialogOpen(false)}>
+                                                    Cancel
+                                                </Button>
+                                            </div>
+                                        </div>
+                                    </CardContent>
+                                </Card>
+                            )}
+                        </div>
+                    )}
+
+                    {/* Payment Products Tab */}
+                    {activeTab === 'payments' && (
+                        <div className="space-y-6">
+                            <div>
+                                <h2 className="text-3xl font-bold text-gray-900">Payment Products</h2>
+                                <p className="text-gray-600">Configure payment settlement and Aadhaar verification</p>
+                            </div>
+
+                            {/* Payout Configuration */}
                             <Card>
                                 <CardHeader>
-                                    <CardTitle className="flex items-center gap-2">
-                                        <Smartphone className="w-5 h-5" />
-                                        Aadhaar Validation Configuration
-                                    </CardTitle>
+                                    <CardTitle>Payout Configuration</CardTitle>
                                 </CardHeader>
-                                <CardContent>
-                                    <div className="max-w-2xl space-y-4">
-                                        <div className="flex items-center justify-between p-4 border rounded-lg bg-accent/50">
-                                            <div>
-                                                <h4 className="font-semibold">Enable Aadhaar Validation</h4>
-                                                <p className="text-sm text-muted-foreground">Allow merchants to validate customer Aadhaar</p>
-                                            </div>
-                                            <input
-                                                type="checkbox"
-                                                checked={aadhaarForm.active}
-                                                onChange={(e) => setAadhaarForm({ ...aadhaarForm, active: e.target.checked })}
-                                                className="w-6 h-6 cursor-pointer"
-                                            />
-                                        </div>
-
-                                        {aadhaarForm.active && (
-                                            <>
-                                                <div>
-                                                    <Label htmlFor="verification_level">Verification Level</Label>
-                                                    <Select value={aadhaarForm.verification_level} onValueChange={(value) => setAadhaarForm({ ...aadhaarForm, verification_level: value })}>
-                                                        <SelectTrigger>
-                                                            <SelectValue />
-                                                        </SelectTrigger>
-                                                        <SelectContent>
-                                                            <SelectItem value="ekyc">e-KYC (Instant)</SelectItem>
-                                                            <SelectItem value="otp">OTP Verification</SelectItem>
-                                                            <SelectItem value="paperless">Paperless KYC</SelectItem>
-                                                        </SelectContent>
-                                                    </Select>
-                                                </div>
-                                                <div>
-                                                    <Label htmlFor="aadhaar_notes">Additional Notes</Label>
-                                                    <Textarea
-                                                        id="aadhaar_notes"
-                                                        value={aadhaarForm.notes}
-                                                        onChange={(e) => setAadhaarForm({ ...aadhaarForm, notes: e.target.value })}
-                                                        placeholder="Any additional notes about Aadhaar validation..."
-                                                    />
-                                                </div>
-                                                <Button className="w-full">Save Aadhaar Configuration</Button>
-                                            </>
-                                        )}
+                                <CardContent className="space-y-4">
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-2">Settlement Frequency</label>
+                                        <Select value={payoutForm.settlement_frequency} onValueChange={(value) => setPayoutForm({ ...payoutForm, settlement_frequency: value })}>
+                                            <SelectTrigger>
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="daily">Daily</SelectItem>
+                                                <SelectItem value="weekly">Weekly</SelectItem>
+                                                <SelectItem value="monthly">Monthly</SelectItem>
+                                            </SelectContent>
+                                        </Select>
                                     </div>
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-2">Minimum Payout Amount</label>
+                                        <Input
+                                            type="number"
+                                            value={payoutForm.minimum_payout_amount}
+                                            onChange={(e) => setPayoutForm({ ...payoutForm, minimum_payout_amount: parseFloat(e.target.value) || 0 })}
+                                            placeholder="Enter minimum payout amount"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-2">Notes</label>
+                                        <Textarea
+                                            value={payoutForm.notes}
+                                            onChange={(e) => setPayoutForm({ ...payoutForm, notes: e.target.value })}
+                                            placeholder="Any additional payout notes..."
+                                        />
+                                    </div>
+                                    <Button onClick={handleSavePayoutConfig} disabled={savingPayout} className="w-full">
+                                        {savingPayout ? 'Saving...' : 'Save Payout Configuration'}
+                                    </Button>
+                                </CardContent>
+                            </Card>
+
+                            {/* Aadhaar Configuration */}
+                            <Card>
+                                <CardHeader>
+                                    <CardTitle>Aadhaar Configuration</CardTitle>
+                                </CardHeader>
+                                <CardContent className="space-y-4">
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-2">Verification Level</label>
+                                        <Select value={aadhaarForm.verification_level} onValueChange={(value) => setAadhaarForm({ ...aadhaarForm, verification_level: value })}>
+                                            <SelectTrigger>
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="basic">Basic</SelectItem>
+                                                <SelectItem value="advanced">Advanced</SelectItem>
+                                                <SelectItem value="full">Full</SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-2">Notes</label>
+                                        <Textarea
+                                            id="aadhaar_notes"
+                                            value={aadhaarForm.notes}
+                                            onChange={(e) => setAadhaarForm({ ...aadhaarForm, notes: e.target.value })}
+                                            placeholder="Any additional notes about Aadhaar validation..."
+                                        />
+                                    </div>
+                                    <Button onClick={handleSaveAadhaarConfig} disabled={savingAadhaar} className="w-full">
+                                        {savingAadhaar ? 'Saving...' : 'Save Aadhaar Configuration'}
+                                    </Button>
                                 </CardContent>
                             </Card>
                         </div>
                     )}
+
                 </div>
             </div>
         </div>
